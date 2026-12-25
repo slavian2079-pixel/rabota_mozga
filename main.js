@@ -1,7 +1,7 @@
 'use strict';
 
 /* ============================================================
-   Бот взаимной активности — v4.6.2
+   Бот взаимной активности — v4.6.3
    Один файл, без зависимостей. Node 18+ (проверено на Node 20).
    Вместо VIP и донатов: вклад, ранги и награды за активность.
    ============================================================ */
@@ -525,16 +525,32 @@ function routeCmd(uid, c) {
 /* ---------- разбор событий ---------- */
 function handleUpdate(ev) {
   try {
-    if (!ev || ev.type !== 'message_new') return;
-    const obj = ev.object || {};
-    const m = obj.message || obj;
+    /* Новый формат (mode содержит бит 64): {type, object} */
+    if (ev && !Array.isArray(ev)) {
+      if (ev.type !== 'message_new') return;
+      const obj = ev.object || {};
+      const m = obj.message || obj;
+      if (!m) return;
+      const from = parseInt(m.from_id, 10) || 0;
+      const peer = parseInt(m.peer_id, 10) || 0;
+      if (!from || !peer) return;
+      if (m.out) return;          /* исходящие — игнорируем (анти-круг) */
+      if (from < 0) return;       /* сообщения сообществ — игнорируем */
+      processMessage({ id: parseInt(m.id, 10) || 0, date: parseInt(m.date, 10) || 0, from: from, peer: peer, text: m.text || '', payload: m.payload });
+      return;
+    }
+    /* Старый формат (массивы): [4, id, flags, peer, ts, text, object|extra, random_id] */
+    if (!Array.isArray(ev) || ev[0] !== 4) return;
+    const id = parseInt(ev[1], 10) || 0;
+    const peer = parseInt(ev[3], 10) || 0;
+    let m = null;
+    if (ev[6] && typeof ev[6] === 'object' && ev[6].message && ev[6].message.from_id !== undefined) m = ev[6].message;
+    else if (ev[7] && typeof ev[7] === 'object' && ev[7].from_id !== undefined) m = ev[7];
+    else if (peer > 0 && peer < 2e9) m = { id: id, from_id: peer, peer_id: peer, date: parseInt(ev[4], 10) || 0, text: (typeof ev[6] === 'string' ? ev[6] : '') };
     if (!m) return;
     const from = parseInt(m.from_id, 10) || 0;
-    const peer = parseInt(m.peer_id, 10) || 0;
-    if (!from || !peer) return;
-    if (m.out) return;          /* исходящие — игнорируем (анти-круг) */
-    if (from < 0) return;       /* сообщения сообществ — игнорируем */
-    processMessage({ id: parseInt(m.id, 10) || 0, date: parseInt(m.date, 10) || 0, from: from, peer: peer, text: m.text || '', payload: m.payload });
+    if (!from || m.out || from < 0) return;
+    processMessage({ id: parseInt(m.id, 10) || id, date: parseInt(m.date, 10) || parseInt(ev[4], 10) || 0, from: from, peer: parseInt(m.peer_id, 10) || peer, text: m.text || '', payload: m.payload });
   } catch (e) { log('[update] ошибка:', e && e.message); }
 }
 
@@ -584,7 +600,7 @@ async function lpLoop() {
   for (;;) {
     try {
       if (!LP.server) { await lpInit(); await sleep(500); continue; }
-      const url = LP.server + '?act=a_check&key=' + encodeURIComponent(LP.key) + '&ts=' + LP.ts + '&wait=25';
+      const url = LP.server + '?act=a_check&key=' + encodeURIComponent(LP.key) + '&ts=' + LP.ts + '&wait=25&mode=234';
       const res = await fetch(url, { signal: AbortSignal.timeout(35000) });
       const j = await res.json();
       if (j.failed) {
@@ -616,6 +632,6 @@ process.on('unhandledRejection', (e) => log('[ошибка async]', e && (e.mess
   setInterval(roundTick, 20000);
   setInterval(weeklyCheck, 60000);
   setInterval(saveDb, 60000);
-  log('✅ Бот запущен (v4.6.2), группа ' + CFG.groupId + ', админов: ' + CFG.admins.length);
+  log('✅ Бот запущен (v4.6.3), группа ' + CFG.groupId + ', админов: ' + CFG.admins.length);
   await lpLoop();
 })();
